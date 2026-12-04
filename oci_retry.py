@@ -12,11 +12,14 @@ import datetime
 # ╚══════════════════════════════════════════════════════╝
 
 # ─── Configuration ───────────────────────────────────────
-INSTANCE_NAME = "arm-server"
+# Patched for HHH (2026-12-04): instance name + 50 GB boot volume to match the
+# existing setup, and the retry loop rotates through ALL availability domains
+# instead of only the first one. Everything else is the upstream script.
+INSTANCE_NAME = "a1-main"
 UBUNTU_VERSION = "24.04"  # OS for the new instance: "24.04" (default), "26.04" or "22.04"
 ARM_OCPUS = 2
 ARM_MEMORY_IN_GBS = 12
-BOOT_VOLUME_SIZE_IN_GBS = 100
+BOOT_VOLUME_SIZE_IN_GBS = 50
 RETRY_INTERVAL = 90  # seconds
 # ────────────────────────────────────────────────────────
 
@@ -64,10 +67,10 @@ def load_ssh_public_key():
 SSH_PUBLIC_KEY = load_ssh_public_key()
 
 
-def get_availability_domain():
+def get_availability_domains():
     identity = oci.identity.IdentityClient(config)
     ads = identity.list_availability_domains(COMPARTMENT_ID).data
-    return ads[0].name
+    return [ad.name for ad in ads]
 
 
 def get_ubuntu_arm_image():
@@ -211,9 +214,9 @@ def main():
     print("Initializing network configuration...")
     subnet_id = create_vcn_and_subnet()
 
-    print("Fetching availability domain...")
-    ad_name = get_availability_domain()
-    print(f"AD: {ad_name}")
+    print("Fetching availability domains...")
+    ad_names = get_availability_domains()
+    print(f"ADs (rotating): {', '.join(ad_names)}")
 
     print(f"Fetching Ubuntu {UBUNTU_VERSION} ARM image...")
     image_id = get_ubuntu_arm_image()
@@ -222,8 +225,9 @@ def main():
     attempt = 0
     while True:
         attempt += 1
+        ad_name = ad_names[(attempt - 1) % len(ad_names)]
         now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        print(f"\n[{now}] Attempt #{attempt} to create instance...")
+        print(f"\n[{now}] Attempt #{attempt} to create instance in {ad_name}...")
 
         try:
             instance = try_create_instance(subnet_id, ad_name, image_id)
